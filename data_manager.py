@@ -213,9 +213,22 @@ def download_data(cache_dir: Path = Path("data/cache"), first_start_year: int = 
         data[col] = pd.to_numeric(data[col], errors="coerce")
     data = data.dropna(subset=["Date", "HomeTeam", "AwayTeam", "FTHG", "FTAG"])
     data = data[(data.FTHG >= 0) & (data.FTAG >= 0)]
-    data = data.sort_values(["Date", "League"]).drop_duplicates(
-        ["Date", "League", "HomeTeam", "AwayTeam"], keep="last"
-    ).reset_index(drop=True)
+    # Multiple providers can contain the same fixture. Keep the last non-null
+    # value in each column instead of discarding useful fields from an earlier
+    # provider (especially Football-Data closing odds) when the current-results
+    # feed has the score but no odds or match statistics.
+    data = (
+        data.sort_values(["Date", "League"], kind="stable")
+        .groupby(
+            ["Date", "League", "HomeTeam", "AwayTeam"],
+            as_index=False,
+            sort=False,
+            dropna=False,
+        )
+        .last()
+        .sort_values(["Date", "League"], kind="stable")
+        .reset_index(drop=True)
+    )
     for col in ["HS", "AS", "HST", "AST", "HC", "AC", "HF", "AF", "HY", "AY", "HR", "AR"]:
         if col not in data:
             data[col] = float("nan")
