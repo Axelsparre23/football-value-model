@@ -1,9 +1,12 @@
 """Tests for attaching external closing-odds snapshots to historical fixtures."""
 import unittest
+from unittest.mock import patch
 
 import pandas as pd
 
-from research.weekly_replay import attach_odds_history, _team_key
+from research.weekly_replay import (
+    attach_odds_history, load_odds_history, _team_key
+)
 
 
 class OddsHistoryJoinTests(unittest.TestCase):
@@ -44,6 +47,30 @@ class OddsHistoryJoinTests(unittest.TestCase):
         self.assertAlmostEqual(result.loc[0, "PinnacleCH"], 2.10)
         self.assertTrue(pd.isna(result.loc[1, "PinnacleCH"]))
         self.assertEqual(result.loc[0, "FTHG"], 1)
+
+    @patch("requests.get")
+    def test_download_parses_1x2_rows_from_match_url(self, mock_get):
+        class Response:
+            content = (
+                b"match_url,date_uk,market,close_1,close_x,close_2\\n"
+                b"https://oddshistory.io/match/2026-11-27-nottingham-forest-vs-chelsea,"
+                b"27/11/2026,1X2,2.60,3.37,2.87\\n"
+                b"https://oddshistory.io/match/2026-11-27-nottingham-forest-vs-chelsea,"
+                b"27/11/2026,AH,2.0,,\\n"
+            )
+            def raise_for_status(self):
+                return None
+
+        mock_get.return_value = Response()
+        odds, failures = load_odds_history("2026-11-23", "2026-11-29")
+
+        self.assertEqual(failures, [])
+        self.assertEqual(len(odds), 1)
+        row = odds.iloc[0]
+        self.assertEqual(row["_odds_home_key"], _team_key("nottingham forest"))
+        self.assertEqual(row["_odds_away_key"], _team_key("chelsea"))
+        self.assertEqual((row.PinnacleCH, row.PinnacleCD, row.PinnacleCA),
+                         (2.60, 3.37, 2.87))
 
     def test_empty_odds_leave_results_unchanged(self):
         matches = pd.DataFrame([
