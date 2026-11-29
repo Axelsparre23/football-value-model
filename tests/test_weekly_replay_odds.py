@@ -39,8 +39,8 @@ class OddsHistoryJoinTests(unittest.TestCase):
             {
                 "_odds_date": pd.Timestamp("2026-11-23"),
                 "_odds_league": "SP1",
-                "_odds_home_key": _team_key("Levante UD"),
-                "_odds_away_key": _team_key("Elche CF"),
+                "_odds_home_key": _odds_team_key("Levante UD", "SP1"),
+                "_odds_away_key": _odds_team_key("Elche CF", "SP1"),
                 "PinnacleCH": 2.10,
                 "PinnacleCD": 3.40,
                 "PinnacleCA": 3.60,
