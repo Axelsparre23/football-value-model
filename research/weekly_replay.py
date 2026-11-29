@@ -19,7 +19,9 @@ import numpy as np
 import pandas as pd
 from scipy.stats import poisson
 
-from data_manager import download_data, deduplicate_fixtures, LEAGUES
+from data_manager import (
+    download_data, deduplicate_fixtures, canonicalize_team_name, LEAGUES
+)
 from advanced_model import elo_history, elo_probabilities, rest_days
 from football_value_model_v3 import DixonColesModel, dixon_coles_tau, odds_of, devig
 
@@ -56,9 +58,10 @@ def load_odds_history(start, end):
     from io import BytesIO
 
     start, end = pd.Timestamp(start), pd.Timestamp(end)
-    seasons = sorted({f"{year}-{str(year + 1)[-2:]}"
-                      for year in range(start.year - (start.month < 7),
-                                        end.year + 1 - (end.month < 7) + 1)})
+    start_season = start.year if start.month >= 7 else start.year - 1
+    end_season = end.year if end.month >= 7 else end.year - 1
+    seasons = [f"{year}-{str(year + 1)[-2:]}"
+               for year in range(start_season, end_season + 1)]
     frames, failures = [], []
     for league_code, slug in ODDS_HISTORY_LEAGUES.items():
         for season in seasons:
@@ -94,8 +97,12 @@ def load_odds_history(start, end):
                 frames.append(pd.DataFrame({
                     "_odds_date": raw.Date.dt.normalize(),
                     "_odds_league": league_code,
-                    "_odds_home_key": raw.home_team.map(_team_key),
-                    "_odds_away_key": raw.away_team.map(_team_key),
+                    "_odds_home_key": raw.home_team.map(
+                        lambda name: _team_key(canonicalize_team_name(name, league_code))
+                    ),
+                    "_odds_away_key": raw.away_team.map(
+                        lambda name: _team_key(canonicalize_team_name(name, league_code))
+                    ),
                     "PinnacleCH": raw.close_1,
                     "PinnacleCD": raw.close_x,
                     "PinnacleCA": raw.close_2,
@@ -118,8 +125,14 @@ def attach_odds_history(data, odds):
     out = data.copy()
     out["_odds_date"] = pd.to_datetime(out.Date).dt.normalize()
     out["_odds_league"] = out.League
-    out["_odds_home_key"] = out.HomeTeam.map(_team_key)
-    out["_odds_away_key"] = out.AwayTeam.map(_team_key)
+    out["_odds_home_key"] = [
+        _team_key(canonicalize_team_name(name, league))
+        for name, league in zip(out.HomeTeam, out.League)
+    ]
+    out["_odds_away_key"] = [
+        _team_key(canonicalize_team_name(name, league))
+        for name, league in zip(out.AwayTeam, out.League)
+    ]
     keys = ["_odds_date", "_odds_league", "_odds_home_key", "_odds_away_key"]
     out = out.merge(odds, on=keys, how="left", validate="many_to_one")
     return out.drop(columns=keys)
