@@ -55,6 +55,7 @@ ODDS_TEAM_ALIASES = {
         "nottmforest": "nottinghamforest",
         "bournemouth": "afcbournemouth",
         "brighton": "brightonandhovealbion",
+        "brightonhovealbion": "brightonandhovealbion",
         "manutd": "manchesterunited",
         "mancity": "manchestercity",
         "wolves": "wolverhamptonwanderers",
