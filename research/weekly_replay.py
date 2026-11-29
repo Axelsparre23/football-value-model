@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import poisson
 
-from data_manager import download_data, LEAGUES
+from data_manager import download_data, deduplicate_fixtures, LEAGUES
 from advanced_model import elo_history, elo_probabilities, rest_days
 from football_value_model_v3 import DixonColesModel, dixon_coles_tau, odds_of, devig
 
@@ -121,6 +121,8 @@ def _paired_brier(frame, first, second, seed=20261129, samples=10000):
 
 
 def replay(data, start, end):
+    # Make replay robust to raw multi-provider frames as well as download_data output.
+    data = deduplicate_fixtures(data)
     rows = []
     window = data[
         (data.Date.dt.normalize() >= pd.Timestamp(start))
