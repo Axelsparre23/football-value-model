@@ -1,0 +1,58 @@
+"""Tests for attaching external closing-odds snapshots to historical fixtures."""
+import unittest
+
+import pandas as pd
+
+from research.weekly_replay import attach_odds_history, _team_key
+
+
+class OddsHistoryJoinTests(unittest.TestCase):
+    def test_exact_fixture_join_is_date_and_league_scoped(self):
+        matches = pd.DataFrame([
+            {
+                "Date": pd.Timestamp("2026-11-23"),
+                "League": "SP1",
+                "HomeTeam": "Levante",
+                "AwayTeam": "Elche",
+                "FTHG": 1,
+                "FTAG": 1,
+            },
+            {
+                "Date": pd.Timestamp("2026-11-23"),
+                "League": "E0",
+                "HomeTeam": "Levante",
+                "AwayTeam": "Elche",
+                "FTHG": 2,
+                "FTAG": 0,
+            },
+        ])
+        odds = pd.DataFrame([
+            {
+                "_odds_date": pd.Timestamp("2026-11-23"),
+                "_odds_league": "SP1",
+                "_odds_home_key": _team_key("Levante UD"),
+                "_odds_away_key": _team_key("Elche CF"),
+                "PinnacleCH": 2.10,
+                "PinnacleCD": 3.40,
+                "PinnacleCA": 3.60,
+            }
+        ])
+
+        result = attach_odds_history(matches, odds)
+
+        self.assertEqual(len(result), 2)
+        self.assertAlmostEqual(result.loc[0, "PinnacleCH"], 2.10)
+        self.assertTrue(pd.isna(result.loc[1, "PinnacleCH"]))
+        self.assertEqual(result.loc[0, "FTHG"], 1)
+
+    def test_empty_odds_leave_results_unchanged(self):
+        matches = pd.DataFrame([
+            {"Date": pd.Timestamp("2026-11-23"), "League": "E0",
+             "HomeTeam": "Arsenal", "AwayTeam": "Chelsea", "FTHG": 1, "FTAG": 0}
+        ])
+        result = attach_odds_history(matches, pd.DataFrame())
+        pd.testing.assert_frame_equal(result, matches)
+
+
+if __name__ == "__main__":
+    unittest.main()
