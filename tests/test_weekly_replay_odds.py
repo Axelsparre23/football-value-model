@@ -61,7 +61,12 @@ class OddsHistoryJoinTests(unittest.TestCase):
             def raise_for_status(self):
                 return None
 
-        mock_get.return_value = Response()
+        def fake_get(url, **kwargs):
+            if "premier-league" in url:
+                return Response()
+            raise RuntimeError("No fixture for this mocked league URL")
+
+        mock_get.side_effect = fake_get
         odds, failures = load_odds_history("2026-11-23", "2026-11-29")
 
         self.assertEqual(failures, [])
