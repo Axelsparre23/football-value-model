@@ -351,6 +351,9 @@ def replay(data, start, end):
                     "market_draw": np.nan,
                     "market_away": np.nan,
                     "market_source": "Unavailable",
+                    "pinnacle_home": np.nan,
+                    "pinnacle_draw": np.nan,
+                    "pinnacle_away": np.nan,
                     "odds_home": np.nan,
                     "odds_draw": np.nan,
                     "odds_away": np.nan,
@@ -372,17 +375,6 @@ def replay(data, start, end):
                     except Exception as exc:
                         record["dc_status"] = f"{type(exc).__name__}: {exc}"
                 pair = odds_of(match)
-                market_label = _market_source(match)
-                if pair is None:
-                    pinnacle = [
-                        pd.to_numeric(match.get("PinnacleCH"), errors="coerce"),
-                        pd.to_numeric(match.get("PinnacleCD"), errors="coerce"),
-                        pd.to_numeric(match.get("PinnacleCA"), errors="coerce"),
-                    ]
-                    if all(pd.notna(value) and 1.01 <= float(value) <= 100 for value in pinnacle):
-                        pair = (tuple(float(value) for value in pinnacle),
-                                tuple(float(value) for value in pinnacle))
-                        market_label = "Odds History Pinnacle closing odds"
                 if pair is not None:
                     market_odds, _best_odds = pair
                     try:
@@ -391,10 +383,25 @@ def replay(data, start, end):
                             "market_home": float(market_p[0]),
                             "market_draw": float(market_p[1]),
                             "market_away": float(market_p[2]),
-                            "market_source": market_label,
+                            "market_source": _market_source(match),
                             "odds_home": float(market_odds[0]),
                             "odds_draw": float(market_odds[1]),
                             "odds_away": float(market_odds[2]),
+                        })
+                    except Exception:
+                        pass
+                pinnacle = [
+                    pd.to_numeric(match.get("PinnacleCH"), errors="coerce"),
+                    pd.to_numeric(match.get("PinnacleCD"), errors="coerce"),
+                    pd.to_numeric(match.get("PinnacleCA"), errors="coerce"),
+                ]
+                if all(pd.notna(value) and 1.01 <= float(value) <= 100 for value in pinnacle):
+                    try:
+                        pinnacle_p = devig(pinnacle)
+                        record.update({
+                            "pinnacle_home": float(pinnacle_p[0]),
+                            "pinnacle_draw": float(pinnacle_p[1]),
+                            "pinnacle_away": float(pinnacle_p[2]),
                         })
                     except Exception:
                         pass
@@ -441,21 +448,27 @@ def main():
         "matches_with_market_odds": int(result.market_home.notna().sum()),
         "market_coverage_pct": float(result.market_home.notna().mean() * 100),
         "market_sources": result.loc[result.market_home.notna(), "market_source"].value_counts().to_dict(),
+        "matches_with_pinnacle_odds": int(result.pinnacle_home.notna().sum()),
+        "pinnacle_coverage_pct": float(result.pinnacle_home.notna().mean() * 100),
         "odds_history_download_failures": odds_failures,
         "metrics": {
             "elo": _metrics(result, "elo"),
             "dixon_coles": _metrics(result, "dc"),
             "market": _metrics(result, "market"),
+            "pinnacle": _metrics(result, "pinnacle"),
         },
         "paired_brier": {
             "elo_vs_market": _paired_brier(result, "elo", "market"),
             "dc_vs_market": _paired_brier(result, "dc", "market"),
+            "elo_vs_pinnacle": _paired_brier(result, "elo", "pinnacle"),
+            "dc_vs_pinnacle": _paired_brier(result, "dc", "pinnacle"),
             "elo_vs_dc": _paired_brier(result, "elo", "dc"),
         },
         "data_quality": {
             "fixtures_without_market_odds": int(result.market_home.isna().sum()),
+            "fixtures_without_pinnacle_odds": int(result.pinnacle_home.isna().sum()),
             "dixon_coles_failures": int((result.dc_status != "OK").sum()),
-            "note": "Market metrics use only fixtures with available valid closing odds. No odds are imputed.",
+            "note": "Football-Data market metrics and Pinnacle closing-price metrics are reported separately. No odds are imputed.",
         },
         "csv": str(csv_path),
     }
