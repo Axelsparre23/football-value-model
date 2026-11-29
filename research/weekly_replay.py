@@ -56,6 +56,18 @@ def load_odds_history(start, end):
     """
     import requests
     from io import BytesIO
+    from urllib.parse import unquote, urlparse
+
+    def teams_from_url(value):
+        slug = unquote(urlparse(str(value)).path.rstrip("/").split("/")[-1])
+        if "-vs-" not in slug:
+            raise ValueError(f"Cannot extract teams from match URL: {value}")
+        home_slug, away_slug = slug.split("-vs-", 1)
+        # Match URLs use YYYY-MM-DD-home-team-vs-away-team.
+        parts = home_slug.split("-", 3)
+        if len(parts) == 4 and len(parts[0]) == 4 and parts[0].isdigit():
+            home_slug = parts[3]
+        return home_slug.replace("-", " "), away_slug.replace("-", " ")
 
     start, end = pd.Timestamp(start), pd.Timestamp(end)
     start_season = start.year if start.month >= 7 else start.year - 1
@@ -72,13 +84,16 @@ def load_odds_history(start, end):
                 })
                 response.raise_for_status()
                 raw = pd.read_csv(BytesIO(response.content))
-                required = {"date_uk", "home_team", "away_team", "market",
+                required = {"date_uk", "match_url", "market",
                             "close_1", "close_x", "close_2"}
                 if not required.issubset(raw.columns):
                     raise ValueError(f"Unexpected Odds History columns: {sorted(raw.columns)}")
                 raw = raw[raw["market"].astype(str).str.upper().eq("1X2")].copy()
                 raw["Date"] = pd.to_datetime(raw["date_uk"], dayfirst=True, errors="coerce")
-                raw = raw.dropna(subset=["Date"])
+                raw = raw.dropna(subset=["Date", "match_url"])
+                teams = raw["match_url"].map(teams_from_url)
+                raw["home_team"] = teams.map(lambda pair: pair[0])
+                raw["away_team"] = teams.map(lambda pair: pair[1])
                 raw = raw[
                     (raw.Date.dt.normalize() >= start.normalize())
                     & (raw.Date.dt.normalize() <= end.normalize())
