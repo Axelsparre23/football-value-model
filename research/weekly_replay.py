@@ -27,6 +27,104 @@ from football_value_model_v3 import DixonColesModel, dixon_coles_tau, odds_of, d
 OUTCOMES = {"H": 0, "D": 1, "A": 2}
 
 
+# Odds History publishes free, match-level Pinnacle closing 1X2 odds CSVs
+# for the five major European leagues. Allsvenskan is not currently covered.
+ODDS_HISTORY_LEAGUES = {
+    "E0": "premier-league",
+    "SP1": "la-liga",
+    "D1": "bundesliga",
+    "I1": "serie-a",
+    "F1": "ligue-1",
+}
+
+
+def _team_key(value):
+    import re
+    import unicodedata
+    text = unicodedata.normalize("NFKD", str(value).strip().casefold())
+    text = "".join(ch for ch in text if not unicodedata.combining(ch))
+    return re.sub(r"[^a-z0-9]+", "", text)
+
+
+def load_odds_history(start, end):
+    """Download historical Pinnacle closing 1X2 prices from Odds History.
+
+    Returns standardized match rows. Missing/unavailable leagues are reported,
+    never filled with estimated prices.
+    """
+    import requests
+    from io import BytesIO
+
+    start, end = pd.Timestamp(start), pd.Timestamp(end)
+    seasons = sorted({f"{year}-{str(year + 1)[-2:]}"
+                      for year in range(start.year - (start.month < 7),
+                                        end.year + 1 - (end.month < 7) + 1)})
+    frames, failures = [], []
+    for league_code, slug in ODDS_HISTORY_LEAGUES.items():
+        for season in seasons:
+            url = f"https://oddshistory.io/downloads/{slug}-{season}.csv"
+            try:
+                response = requests.get(url, timeout=25, headers={
+                    "User-Agent": "FootballValueModel/2.0 (research)"
+                })
+                response.raise_for_status()
+                raw = pd.read_csv(BytesIO(response.content))
+                required = {"date_uk", "home_team", "away_team", "market",
+                            "close_1", "close_x", "close_2"}
+                if not required.issubset(raw.columns):
+                    raise ValueError(f"Unexpected Odds History columns: {sorted(raw.columns)}")
+                raw = raw[raw["market"].astype(str).str.upper().eq("1X2")].copy()
+                raw["Date"] = pd.to_datetime(raw["date_uk"], dayfirst=True, errors="coerce")
+                raw = raw.dropna(subset=["Date"])
+                raw = raw[
+                    (raw.Date.dt.normalize() >= start.normalize())
+                    & (raw.Date.dt.normalize() <= end.normalize())
+                ].copy()
+                if raw.empty:
+                    continue
+                for col in ("close_1", "close_x", "close_2"):
+                    raw[col] = pd.to_numeric(raw[col], errors="coerce")
+                valid = raw[["close_1", "close_x", "close_2"]].apply(
+                    lambda col: col.between(1.01, 100)
+                ).all(axis=1)
+                raw = raw.dropna(subset=["close_1", "close_x", "close_2"])
+                raw = raw.loc[valid]
+                if raw.empty:
+                    continue
+                frames.append(pd.DataFrame({
+                    "_odds_date": raw.Date.dt.normalize(),
+                    "_odds_league": league_code,
+                    "_odds_home_key": raw.home_team.map(_team_key),
+                    "_odds_away_key": raw.away_team.map(_team_key),
+                    "PinnacleCH": raw.close_1,
+                    "PinnacleCD": raw.close_x,
+                    "PinnacleCA": raw.close_2,
+                }))
+            except Exception as exc:
+                failures.append(f"{league_code}/{season}: {type(exc).__name__}: {exc}")
+    odds = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+    if not odds.empty:
+        odds = odds.drop_duplicates(
+            ["_odds_date", "_odds_league", "_odds_home_key", "_odds_away_key"],
+            keep="last",
+        )
+    return odds, failures
+
+
+def attach_odds_history(data, odds):
+    """Attach exact date/league/home/away closing prices without changing results."""
+    if data.empty or odds.empty:
+        return data.copy()
+    out = data.copy()
+    out["_odds_date"] = pd.to_datetime(out.Date).dt.normalize()
+    out["_odds_league"] = out.League
+    out["_odds_home_key"] = out.HomeTeam.map(_team_key)
+    out["_odds_away_key"] = out.AwayTeam.map(_team_key)
+    keys = ["_odds_date", "_odds_league", "_odds_home_key", "_odds_away_key"]
+    out = out.merge(odds, on=keys, how="left", validate="many_to_one")
+    return out.drop(columns=keys)
+
+
 def _market_source(row):
     candidates = [
         (("AvgCH", "AvgCD", "AvgCA"), "Football-Data average closing odds"),
@@ -197,6 +295,17 @@ def replay(data, start, end):
                     except Exception as exc:
                         record["dc_status"] = f"{type(exc).__name__}: {exc}"
                 pair = odds_of(match)
+                market_label = _market_source(match)
+                if pair is None:
+                    pinnacle = [
+                        pd.to_numeric(match.get("PinnacleCH"), errors="coerce"),
+                        pd.to_numeric(match.get("PinnacleCD"), errors="coerce"),
+                        pd.to_numeric(match.get("PinnacleCA"), errors="coerce"),
+                    ]
+                    if all(pd.notna(value) and 1.01 <= float(value) <= 100 for value in pinnacle):
+                        pair = (tuple(float(value) for value in pinnacle),
+                                tuple(float(value) for value in pinnacle))
+                        market_label = "Odds History Pinnacle closing odds"
                 if pair is not None:
                     market_odds, _best_odds = pair
                     try:
@@ -205,7 +314,7 @@ def replay(data, start, end):
                             "market_home": float(market_p[0]),
                             "market_draw": float(market_p[1]),
                             "market_away": float(market_p[2]),
-                            "market_source": _market_source(match),
+                            "market_source": market_label,
                             "odds_home": float(market_odds[0]),
                             "odds_draw": float(market_odds[1]),
                             "odds_away": float(market_odds[2]),
@@ -237,6 +346,8 @@ def main():
         leagues=tuple(LEAGUES),
         refresh_current=True,
     )
+    odds_history, odds_failures = load_odds_history(start, end)
+    data = attach_odds_history(data, odds_history)
     result = replay(data, start, end)
     if result.empty:
         raise SystemExit("No completed fixtures found in the selected window.")
@@ -252,6 +363,8 @@ def main():
         "leagues_present": sorted(result.league.unique().tolist()),
         "matches_with_market_odds": int(result.market_home.notna().sum()),
         "market_coverage_pct": float(result.market_home.notna().mean() * 100),
+        "market_sources": result.loc[result.market_home.notna(), "market_source"].value_counts().to_dict(),
+        "odds_history_download_failures": odds_failures,
         "metrics": {
             "elo": _metrics(result, "elo"),
             "dixon_coles": _metrics(result, "dc"),
