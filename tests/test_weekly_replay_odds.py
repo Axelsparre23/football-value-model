@@ -5,11 +5,17 @@ from unittest.mock import patch
 import pandas as pd
 
 from research.weekly_replay import (
-    attach_odds_history, load_odds_history, _team_key
+    attach_odds_history, load_odds_history, _team_key, _odds_team_key
 )
 
 
 class OddsHistoryJoinTests(unittest.TestCase):
+    def test_league_scoped_aliases_match_provider_names(self):
+        self.assertEqual(
+            _odds_team_key("Nott'm Forest", "E0"),
+            _odds_team_key("Nottingham Forest", "E0"),
+        )
+
     def test_exact_fixture_join_is_date_and_league_scoped(self):
         matches = pd.DataFrame([
             {
