@@ -52,11 +52,11 @@ class OddsHistoryJoinTests(unittest.TestCase):
     def test_download_parses_1x2_rows_from_match_url(self, mock_get):
         class Response:
             content = (
-                b"match_url,date_uk,market,close_1,close_x,close_2\\n"
+                b"match_url,date_uk,market,close_1,close_x,close_2\n"
                 b"https://oddshistory.io/match/2026-11-27-nottingham-forest-vs-chelsea,"
-                b"27/11/2026,1X2,2.60,3.37,2.87\\n"
+                b"27/11/2026,1X2,2.60,3.37,2.87\n"
                 b"https://oddshistory.io/match/2026-11-27-nottingham-forest-vs-chelsea,"
-                b"27/11/2026,AH,2.0,,\\n"
+                b"27/11/2026,AH,2.0,,\n"
             )
             def raise_for_status(self):
                 return None
