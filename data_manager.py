@@ -7,7 +7,9 @@ The providers have uneven match-stat coverage; missing values stay NaN.
 """
 from __future__ import annotations
 from pathlib import Path
+import re
 import time
+import unicodedata
 import pandas as pd
 import requests
 
@@ -31,6 +33,84 @@ BASE_URL = "https://www.football-data.co.uk/mmz4281/{season}/{league}.csv"
 SWEDISH_HISTORY_URL = "https://raw.githubusercontent.com/Mongosaurusrex/swedish-football-dataset/main/data/raw/SE1_2011_2025.csv"
 OPEN_URL = "https://raw.githubusercontent.com/oladeeayo/open-matchday/master/data/{folder}/results_{season}.csv"
 USER_AGENT = "FootballValueModel/2.0 (personal research project)"
+
+
+# Explicit, league-scoped aliases for provider naming differences. Canonical
+# names follow the historical Football-Data naming where that source exists.
+# Keep this list conservative: fuzzy or suffix-stripping rules can merge
+# different clubs incorrectly.
+TEAM_ALIASES = {
+    "SP1": {
+        "Levante UD": "Levante",
+        "Elche CF": "Elche",
+    },
+    "SWE": {
+        "BP": "IF Brommapojkarna",
+        "Hammarby": "Hammarby IF",
+        "Djurgården": "Djurgårdens IF",
+    },
+}
+
+
+def _team_name_key(name: object) -> str:
+    """Accent- and punctuation-insensitive key, without deleting club identity."""
+    value = unicodedata.normalize("NFKD", str(name).strip().casefold())
+    value = "".join(char for char in value if not unicodedata.combining(char))
+    return re.sub(r"[^a-z0-9]+", "", value)
+
+
+_ALIAS_LOOKUP = {
+    league: {_team_name_key(alias): canonical for alias, canonical in aliases.items()}
+    for league, aliases in TEAM_ALIASES.items()
+}
+
+
+def canonicalize_team_name(name: object, league_code: str) -> str:
+    """Map a known provider alias to its league-specific canonical team name."""
+    original = str(name).strip()
+    return _ALIAS_LOOKUP.get(str(league_code), {}).get(_team_name_key(original), original)
+
+
+def deduplicate_fixtures(data: pd.DataFrame) -> pd.DataFrame:
+    """Canonicalize team aliases and merge duplicate provider rows safely.
+
+    Fixture identity is league + calendar date + home team + away team. Groupby
+    last() preserves the last non-null value independently per column, so a
+    current-results provider cannot erase closing odds supplied by Football-Data.
+    """
+    if data.empty:
+        return data.copy()
+    required = {"Date", "League", "HomeTeam", "AwayTeam"}
+    missing = required.difference(data.columns)
+    if missing:
+        raise ValueError(f"Fixture data missing required columns: {sorted(missing)}")
+
+    out = data.copy()
+    out["Date"] = pd.to_datetime(out["Date"], dayfirst=True, errors="coerce")
+    out = out.dropna(subset=["Date", "League", "HomeTeam", "AwayTeam"]).copy()
+    out["HomeTeam"] = [
+        canonicalize_team_name(name, league)
+        for name, league in zip(out["HomeTeam"], out["League"])
+    ]
+    out["AwayTeam"] = [
+        canonicalize_team_name(name, league)
+        for name, league in zip(out["AwayTeam"], out["League"])
+    ]
+    out["_fixture_date"] = out["Date"].dt.normalize()
+    out = (
+        out.sort_values(["Date", "League"], kind="stable")
+        .groupby(
+            ["_fixture_date", "League", "HomeTeam", "AwayTeam"],
+            as_index=False,
+            sort=False,
+            dropna=False,
+        )
+        .last()
+        .drop(columns=["_fixture_date"])
+        .sort_values(["Date", "League"], kind="stable")
+        .reset_index(drop=True)
+    )
+    return out
 
 def season_codes(first_start_year: int = 2010, current_start_year: int | None = None) -> list[str]:
     now = pd.Timestamp.utcnow()
@@ -78,18 +158,14 @@ def _normalise_allsvenskan_current(raw: pd.DataFrame) -> pd.DataFrame:
         "FTHG": pd.to_numeric(raw["team_h_score"], errors="coerce"),
         "FTAG": pd.to_numeric(raw["team_a_score"], errors="coerce"),
     })
-    # Keep team names consistent with the 2011–2025 historical archive.
-    aliases = {
-        "BP": "IF Brommapojkarna",
-        "Hammarby": "Hammarby IF",
-        "Djurgården": "Djurgårdens IF",
-    }
-    out["HomeTeam"] = out["HomeTeam"].replace(aliases)
-    out["AwayTeam"] = out["AwayTeam"].replace(aliases)
+    # Canonicalize aliases after assigning the league below.
     finished = raw["finished"].astype(str).str.strip().str.lower().isin({"true", "1", "yes"})
     out = out.loc[finished].copy()
     out["League"] = "SWE"
-    return out.dropna(subset=["Date", "FTHG", "FTAG"]).copy()
+    out = out.dropna(subset=["Date", "FTHG", "FTAG"]).copy()
+    out["HomeTeam"] = out["HomeTeam"].map(lambda name: canonicalize_team_name(name, "SWE"))
+    out["AwayTeam"] = out["AwayTeam"].map(lambda name: canonicalize_team_name(name, "SWE"))
+    return out
 
 def download_data(cache_dir: Path = Path("data/cache"), first_start_year: int = 2016,
                   leagues: tuple[str, ...] = tuple(LEAGUES), refresh_current: bool = True) -> pd.DataFrame:
@@ -213,22 +289,8 @@ def download_data(cache_dir: Path = Path("data/cache"), first_start_year: int = 
         data[col] = pd.to_numeric(data[col], errors="coerce")
     data = data.dropna(subset=["Date", "HomeTeam", "AwayTeam", "FTHG", "FTAG"])
     data = data[(data.FTHG >= 0) & (data.FTAG >= 0)]
-    # Multiple providers can contain the same fixture. Keep the last non-null
-    # value in each column instead of discarding useful fields from an earlier
-    # provider (especially Football-Data closing odds) when the current-results
-    # feed has the score but no odds or match statistics.
-    data = (
-        data.sort_values(["Date", "League"], kind="stable")
-        .groupby(
-            ["Date", "League", "HomeTeam", "AwayTeam"],
-            as_index=False,
-            sort=False,
-            dropna=False,
-        )
-        .last()
-        .sort_values(["Date", "League"], kind="stable")
-        .reset_index(drop=True)
-    )
+    # Canonicalize provider team aliases before merging cross-source fixtures.
+    data = deduplicate_fixtures(data)
     for col in ["HS", "AS", "HST", "AST", "HC", "AC", "HF", "AF", "HY", "AY", "HR", "AR"]:
         if col not in data:
             data[col] = float("nan")
