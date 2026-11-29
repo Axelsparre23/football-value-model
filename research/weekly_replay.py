@@ -48,6 +48,55 @@ def _team_key(value):
     return re.sub(r"[^a-z0-9]+", "", text)
 
 
+# Explicit provider-name differences; mappings are league-scoped to avoid
+# accidentally joining clubs with similar names in different competitions.
+ODDS_TEAM_ALIASES = {
+    "E0": {
+        "nottmforest": "nottinghamforest",
+        "bournemouth": "afcbournemouth",
+        "brighton": "brightonandhovealbion",
+        "manutd": "manchesterunited",
+        "mancity": "manchestercity",
+        "wolves": "wolverhamptonwanderers",
+        "westham": "westhamunited",
+        "spurs": "tottenhamhotspur",
+        "newcastle": "newcastleunited",
+        "leeds": "leedsunited",
+    },
+    "SP1": {
+        "athbilbao": "athleticbilbao",
+        "athmadrid": "atleticomadrid",
+        "sociedad": "realsociedad",
+        "betis": "realbetis",
+        "celta": "celtavigo",
+        "alaves": "deportivoalaves",
+    },
+    "D1": {
+        "dortmund": "borussiadortmund",
+        "leverkusen": "bayerleverkusen",
+        "einfrankfurt": "eintrachtfrankfurt",
+        "gladbach": "borussiamonchengladbach",
+    },
+    "I1": {
+        "inter": "intermilan",
+        "milan": "acmilan",
+        "roma": "asroma",
+        "verona": "hellasverona",
+    },
+    "F1": {
+        "parissg": "parissaintgermain",
+        "marseille": "olympiquemarseille",
+        "lyon": "olympiquelyonnais",
+        "monaco": "asmonaco",
+    },
+}
+
+
+def _odds_team_key(value, league_code):
+    key = _team_key(canonicalize_team_name(value, league_code))
+    return ODDS_TEAM_ALIASES.get(league_code, {}).get(key, key)
+
+
 def load_odds_history(start, end):
     """Download historical Pinnacle closing 1X2 prices from Odds History.
 
@@ -113,7 +162,7 @@ def load_odds_history(start, end):
                     "_odds_date": raw.Date.dt.normalize(),
                     "_odds_league": league_code,
                     "_odds_home_key": raw.home_team.map(
-                        lambda name: _team_key(canonicalize_team_name(name, league_code))
+                        lambda name: _odds_team_key(name, league_code)
                     ),
                     "_odds_away_key": raw.away_team.map(
                         lambda name: _team_key(canonicalize_team_name(name, league_code))
@@ -141,7 +190,7 @@ def attach_odds_history(data, odds):
     out["_odds_date"] = pd.to_datetime(out.Date).dt.normalize()
     out["_odds_league"] = out.League
     out["_odds_home_key"] = [
-        _team_key(canonicalize_team_name(name, league))
+        _odds_team_key(name, league)
         for name, league in zip(out.HomeTeam, out.League)
     ]
     out["_odds_away_key"] = [
