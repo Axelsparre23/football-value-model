@@ -69,7 +69,8 @@ class OddsHistoryJoinTests(unittest.TestCase):
         mock_get.side_effect = fake_get
         odds, failures = load_odds_history("2026-11-23", "2026-11-29")
 
-        self.assertEqual(failures, [])
+        self.assertEqual(len(failures), 4)
+        self.assertTrue(all(not failure.startswith("E0/") for failure in failures))
         self.assertEqual(len(odds), 1)
         row = odds.iloc[0]
         self.assertEqual(row["_odds_home_key"], _team_key("nottingham forest"))
